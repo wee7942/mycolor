@@ -1357,7 +1357,7 @@
     </div>
   </div>
 
-  <!-- 선생님 관리 모달 (비밀번호 7942) -->
+  <!-- 선생님 관리 모달 -->
   <div class="modal-backdrop hidden" id="adminModal">
     <div class="modal-card admin-card">
       <div class="admin-header">
@@ -1374,7 +1374,7 @@
             type="password"
             id="adminPinInput"
             class="form-input"
-            placeholder="선생님 비밀번호 입력 (7942)"
+            placeholder="선생님 비밀번호 입력"
             maxlength="10"
           />
           <button type="button" class="btn-primary" id="verifyAdminPinBtn">확인</button>
@@ -1417,6 +1417,33 @@
     </div>
   </div>
 
+  <!-- 게시물 삭제 비밀번호 확인 모달 -->
+  <div class="modal-backdrop hidden" id="deletePinModal">
+    <div class="modal-card admin-card" style="max-width: 400px;">
+      <div class="admin-header">
+        <h3>🗑️ 게시물 삭제 확인</h3>
+        <button type="button" class="btn-close" id="closeDeletePinModalBtn">✕</button>
+      </div>
+      <div class="admin-body">
+        <p class="admin-desc">
+          게시물을 삭제하려면 선생님 비밀번호를 입력해 주세요.
+        </p>
+        <div class="admin-pin-row">
+          <input
+            type="password"
+            id="deletePinInput"
+            class="form-input"
+            placeholder="비밀번호 입력"
+            maxlength="10"
+            autocomplete="off"
+          />
+          <button type="button" class="btn-primary" id="confirmDeletePinBtn">삭제</button>
+        </div>
+        <p class="admin-error hidden" id="deletePinError">비밀번호가 일치하지 않습니다.</p>
+      </div>
+    </div>
+  </div>
+
   <div class="toast hidden" id="toastMsg"></div>
 
   <!-- Firebase SDK -->
@@ -1425,9 +1452,19 @@
 
   <!-- 자체 내장 스크립트 (외부 파일 충돌 방지 및 즉시 화면 표시 보장) -->
   <script>
-    const ADMIN_PIN = "7942";
+    const ADMIN_PIN_HASH = 808065082;
     const STORAGE_KEY_POSTS = "wee_heart_color_posts_v1";
     const STORAGE_KEY_FIREBASE = "wee_heart_firebase_config_v1";
+    let pendingDeletePostId = null;
+
+    function isValidAdminPin(input) {
+      const s = "wee_color_pin_" + String(input || "").trim();
+      let h = 7;
+      for (let i = 0; i < s.length; i++) {
+        h = (h * 131 + s.charCodeAt(i)) % 1000000007;
+      }
+      return h === ADMIN_PIN_HASH;
+    }
 
     const DEFAULT_FIREBASE_CONFIG = {
       apiKey: "AIzaSyB_jtM931uKpGUc9wxLo5s_9wDRBj7XMwE",
@@ -2021,19 +2058,7 @@
       showToast("🥰 따뜻한 공감 하트를 보냈어요!");
     }
 
-    async function handleDeletePost(postId) {
-      if (!isAdminAuthenticated) {
-        const inputPin = window.prompt("게시물을 삭제하려면 선생님 비밀번호(7942)를 입력해 주세요:");
-        if (inputPin === null) return;
-        if (inputPin.trim() !== ADMIN_PIN) {
-          showToast("❌ 비밀번호가 일치하지 않습니다.");
-          return;
-        }
-        isAdminAuthenticated = true;
-      } else {
-        if (!window.confirm("이 게시물을 삭제하시겠습니까?")) return;
-      }
-
+    async function executeDeletePost(postId) {
       if (firestoreDb) {
         try {
           await firestoreDb.collection("weeHeartPosts").doc(postId).delete();
@@ -2047,6 +2072,50 @@
         localStorage.setItem(STORAGE_KEY_POSTS, JSON.stringify(postsList));
         renderFeed();
         showToast("🗑️ 게시물이 삭제되었습니다.");
+      }
+    }
+
+    async function handleDeletePost(postId) {
+      if (!isAdminAuthenticated) {
+        pendingDeletePostId = postId;
+        const pinInput = document.getElementById("deletePinInput");
+        const pinError = document.getElementById("deletePinError");
+        if (pinInput && document.getElementById("deletePinModal")) {
+          pinInput.value = "";
+          if (pinError) pinError.classList.add("hidden");
+          document.getElementById("deletePinModal").classList.remove("hidden");
+          setTimeout(() => pinInput.focus(), 50);
+          return;
+        }
+        const inputPin = window.prompt("게시물을 삭제하려면 선생님 비밀번호를 입력해 주세요:");
+        if (inputPin === null) return;
+        if (!isValidAdminPin(inputPin)) {
+          showToast("❌ 비밀번호가 일치하지 않습니다.");
+          return;
+        }
+        isAdminAuthenticated = true;
+      } else {
+        if (!window.confirm("이 게시물을 삭제하시겠습니까?")) return;
+      }
+
+      await executeDeletePost(postId);
+    }
+
+    async function confirmDeleteWithPin() {
+      const pinInput = document.getElementById("deletePinInput");
+      const pinError = document.getElementById("deletePinError");
+      const val = pinInput ? pinInput.value.trim() : "";
+      if (!isValidAdminPin(val)) {
+        if (pinError) pinError.classList.remove("hidden");
+        return;
+      }
+      isAdminAuthenticated = true;
+      if (pinError) pinError.classList.add("hidden");
+      document.getElementById("deletePinModal").classList.add("hidden");
+      const targetId = pendingDeletePostId;
+      pendingDeletePostId = null;
+      if (targetId) {
+        await executeDeletePost(targetId);
       }
     }
 
@@ -2338,7 +2407,20 @@
         showToast("기본 wee-color 연동으로 초기화되었습니다.");
       });
 
-      ["prescriptionModal", "adminModal", "detailModal"].forEach((id) => {
+      document.getElementById("closeDeletePinModalBtn").addEventListener("click", () => {
+        pendingDeletePostId = null;
+        document.getElementById("deletePinModal").classList.add("hidden");
+      });
+
+      document.getElementById("confirmDeletePinBtn").addEventListener("click", confirmDeleteWithPin);
+      document.getElementById("deletePinInput").addEventListener("keydown", (e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          confirmDeleteWithPin();
+        }
+      });
+
+      ["prescriptionModal", "adminModal", "detailModal", "deletePinModal"].forEach((id) => {
         const modal = document.getElementById(id);
         modal.addEventListener("click", (e) => {
           if (e.target === modal) modal.classList.add("hidden");
@@ -2348,7 +2430,7 @@
 
     function verifyAdminPin() {
       const val = document.getElementById("adminPinInput").value.trim();
-      if (val === ADMIN_PIN) {
+      if (isValidAdminPin(val)) {
         isAdminAuthenticated = true;
         document.getElementById("adminPinError").classList.add("hidden");
         updateAdminModalView();
